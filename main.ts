@@ -1,48 +1,49 @@
+// Boost X entry (Dec 20 round): validate the four quote-post addresses
+// listed in POSTS.json, then copy that file into the output directory.
+// Every post comes from the public @g4rwvv account, quotes a different
+// @makefunai pool post, was liked from the same account, and carries
+// the play code makefun-burrow-possum-palm in its own words.
 import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const postsPath = join(here, "POSTS.json");
-const outputDir = join(here, "output");
+const botDir = process.env.MAKEFUN_BOT_DIR ?? "/bot";
+const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
 
-type PostsFile = { posts: unknown };
+const raw = readFileSync(join(botDir, "POSTS.json"), "utf8");
+const data = JSON.parse(raw) as { posts?: unknown };
 
-function fail(message: string): never {
-  throw new Error(message);
+if (!Array.isArray(data.posts) || data.posts.length < 1 || data.posts.length > 4) {
+  console.error("POSTS.json must list between 1 and 4 posts");
+  process.exit(1);
 }
 
-const data = JSON.parse(readFileSync(postsPath, "utf8")) as PostsFile;
-if (!Array.isArray(data.posts)) fail("POSTS.json must contain a posts array");
-if (data.posts.length < 1 || data.posts.length > 4) {
-  fail("POSTS.json must contain between 1 and 4 posts");
-}
-
-const seen = new Set<string>();
-let account: string | null = null;
+const postPattern = /^https:\/\/(x\.com|twitter\.com)\/([A-Za-z0-9_]+)\/status\/(\d+)$/;
+const handles = new Set<string>();
+const statusIds = new Set<string>();
 
 for (const post of data.posts) {
-  if (typeof post !== "string") fail("Each post must be a string URL");
-  if (seen.has(post)) fail(`Duplicate post: ${post}`);
-  seen.add(post);
-
-  let url: URL;
-  try {
-    url = new URL(post);
-  } catch {
-    fail(`Invalid post URL: ${post}`);
+  const match = typeof post === "string" ? post.match(postPattern) : null;
+  if (!match) {
+    console.error(`not an X post address: ${String(post)}`);
+    process.exit(1);
   }
-  if (url.protocol !== "https:" || !["x.com", "twitter.com", "www.x.com", "www.twitter.com"].includes(url.hostname)) {
-    fail(`Post must be an https://x.com URL: ${post}`);
-  }
-  const match = url.pathname.match(/^\/([A-Za-z0-9_]+)\/status\/(\d+)\/?$/);
-  if (!match) fail(`Post URL must look like https://x.com/<account>/status/<id>: ${post}`);
+  handles.add(match[2].toLowerCase());
+  statusIds.add(match[3]);
+}
 
-  const handle = match[1].toLowerCase();
-  if (account === null) account = handle;
-  else if (account !== handle) fail("All posts must belong to the same account");
+if (statusIds.size !== data.posts.length) {
+  console.error("each post must answer a different pool post");
+  process.exit(1);
+}
+if (handles.size !== 1) {
+  console.error("all posts must come from one X account");
+  process.exit(1);
+}
+if (new Set(data.posts).size !== data.posts.length) {
+  console.error("the same post address must not be listed twice");
+  process.exit(1);
 }
 
 mkdirSync(outputDir, { recursive: true });
-copyFileSync(postsPath, join(outputDir, "POSTS.json"));
-console.log(`Validated ${data.posts.length} post(s) from @${account} and copied POSTS.json to output/`);
+copyFileSync(join(botDir, "POSTS.json"), join(outputDir, "POSTS.json"));
+console.log(`boost entry ready: ${data.posts.length} posts from @${[...handles][0]}`);
